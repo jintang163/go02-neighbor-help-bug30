@@ -17,6 +17,12 @@ func (s *MemoryStore) CreatePost(ctx context.Context, p model.HelpPost) (model.H
 		p.Status = model.PostDraft
 	}
 	s.mu.Lock()
+	// 等待写锁期间请求可能已被取消：必须在落库前再次确认 context 仍有效，
+	// 否则一条已被取消的请求仍会写入帖子并触发持久化，客户端以为失败却留下真实帖子。
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return model.HelpPost{}, err
+	}
 	now := s.now()
 	p.ID = s.genID(model.PostIDPrefix)
 	p.CreatedAt = now
@@ -104,6 +110,12 @@ func (s *MemoryStore) UpdatePost(ctx context.Context, p model.HelpPost) (model.H
 		return model.HelpPost{}, err
 	}
 	s.mu.Lock()
+	// 等待写锁期间请求可能已被取消：必须在落库前再次确认 context 仍有效，
+	// 否则发布等已取消请求仍会推进帖子状态并触发持久化。
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return model.HelpPost{}, err
+	}
 	old, ok := s.posts[p.ID]
 	if !ok {
 		s.mu.Unlock()
